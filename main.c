@@ -858,7 +858,7 @@ typedef struct
 	long long int Bps_avg;
 } bps_t;
 
-void stats_line(const char with_header, const char *const complete_url, const int count, const int curncount, const int err, const int ok, double started_at, const char verbose, const stats_t *const t_total, const double avg_httping_time, bps_t *const bps)
+void stats_line(const char with_header, const char *const complete_url, const int count, const int curncount, const int err, const int ok, double started_at, const char verbose, const stats_t *const t_total, const double avg_httping_time, bps_t *const bps, const double threshold_ms, const int count_above_threshold)
 {
 	double total_took = get_ts() - started_at;
 	int dummy = count;
@@ -887,7 +887,12 @@ void stats_line(const char with_header, const char *const complete_url, const in
 			printf("/%.1f", sd_final);
 		}
 
-		printf(" ms\n");
+		printf(" ms");
+
+		if (threshold_ms > 0.0 && t_total -> n > 0)
+			printf(", %.2f%% above %f ms", count_above_threshold * 100. / t_total -> n, threshold_ms);
+
+		printf("\n");
 
 		if (bps)
 			printf(gettext("Transfer speed: min/avg/max = %s%f%s/%s%f%s/%s%f%s KB\n"), c_bright, bps -> Bps_min / 1024, c_normal, c_bright, (bps -> Bps_avg / (double)ok) / 1024.0, c_normal, c_bright, bps -> Bps_max / 1024.0, c_normal);
@@ -986,6 +991,8 @@ int main(int argc, char *argv[])
 	struct addrinfo *ai_proxy = NULL, *ai_use_proxy = NULL;
 	char http2 = 0;
 	char use_median = 0;
+	double threshold_ms = -1.0;
+	int count_above_threshold = 0;
 
 	static struct option long_options[] =
 	{
@@ -1060,6 +1067,8 @@ int main(int argc, char *argv[])
 		{"header", 1, NULL, 25 },
 		{"ca-path", 1, NULL, 26 },
 		{"median", 0, NULL, 27 },
+		{"percent-above-threshold", 1, NULL, 28 },
+		{"threshold", 1, NULL, 28 },
 #if HAVE_NCURSES
 		{"ncurses",	0, NULL, 'K' },
 		{"gui",	0, NULL, 'K' },
@@ -1100,6 +1109,10 @@ int main(int argc, char *argv[])
 				ca_path = optarg;
 				break;
 #endif
+
+			case 28:
+				threshold_ms = atof(optarg);
+				break;
 
 			case 27:
 				use_median = 1;
@@ -1332,14 +1345,14 @@ int main(int argc, char *argv[])
 				count = atoi(optarg);
 				break;
 
-#if HAVE_NCURSES
 			case 'i':
 				wait = atof(optarg);
 				if (wait < 0.0)
 					error_exit(gettext("-i cannot have a value smaller than zero"));
+#if HAVE_NCURSES
 				wait_set = 1;
-				break;
 #endif
+				break;
 
 			case 't':
 				timeout = atof(optarg);
@@ -1357,13 +1370,13 @@ int main(int argc, char *argv[])
 				audible = 1;
 				break;
 
-#if HAVE_NCURSES
 			case 'f':
 				wait = 0;
+#if HAVE_NCURSES
 				wait_set = 1;
+#endif
 				adaptive_interval = 0;
 				break;
-#endif
 
 			case 'G':
 				get_instead_of_head = 1;
@@ -2225,6 +2238,9 @@ persistent_loop:
 			dummy_ms = (dend - dstart) * 1000.0;
 			update_statst(&t_total, dummy_ms);
 
+			if (dummy_ms > threshold_ms && threshold_ms > 0.0)
+				count_above_threshold++;
+
 			their_est_ts = (dend + dafter_connect) / 2.0; /* estimate of when other end started replying */
 			toff_diff_ts = ((double)their_ts - their_est_ts) * 1000.0;
 			update_statst(&stats_to, toff_diff_ts);
@@ -2427,7 +2443,7 @@ persistent_loop:
 			if (got_sigquit && !quiet && !machine_readable && !nagios_mode && !json_output)
 			{
 				got_sigquit = 0;
-				stats_line(0, complete_url, count, curncount, err, ok, started_at, verbose, &t_total, avg_httping_time, show_Bps ? &bps : NULL);
+				stats_line(0, complete_url, count, curncount, err, ok, started_at, verbose, &t_total, avg_httping_time, show_Bps ? &bps : NULL, threshold_ms, count_above_threshold);
 			}
 
 			break;
@@ -2494,7 +2510,7 @@ persistent_loop:
 		avg_httping_time = -1.0;
 
 	if (!quiet && !machine_readable && !nagios_mode && !json_output)
-		stats_line(1, complete_url, count, curncount, err, ok, started_at, verbose, &t_total, avg_httping_time, show_Bps ? &bps : NULL);
+		stats_line(1, complete_url, count, curncount, err, ok, started_at, verbose, &t_total, avg_httping_time, show_Bps ? &bps : NULL, threshold_ms, count_above_threshold);
 
 #if HAVE_OPENSSL
 error_exit:
